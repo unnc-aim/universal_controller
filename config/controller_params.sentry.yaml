@@ -43,7 +43,7 @@
         spin_compensation_k: 0.00015  # 历史兼容参数（已由下方物理量纲参数替代）
         spin_phase_lead_s: 0.04       # 小陀螺平移相位前馈时间 (s)，RC 与导航共用；原 0.00015*1348≈0.202s 严重过补偿
         spin_drift_vx_per_w: 0.0      # 原地小陀螺云台系 X 漂移前馈 ((m/s)/(rad/s))
-        spin_drift_vy_per_w: 0.0      # 原地小陀螺云台系 Y 漂移前馈 ((m/s)/(rad/s))，负值抵消向左漂
+        spin_drift_vy_per_w: -0.0051  # 原地小陀螺云台系 Y 漂移前馈 ((m/s)/(rad/s))，2026-12-16 5s 实测标定 (+5.7cm/5s 左漂)
         # LK 电机 PID (仅当 motor_type.chassis='LK' 时使用)
         steer_angle_pid: [0.3, 0.0, 0.0, 400.0, 50.0]
         steer_speed_pid: [2.6, 0.0, 0.0, 850.0, 80.0]
