@@ -71,16 +71,19 @@ ArbitrationResult Hub::arbitrate() {
             moving = follow_ready && speed >= gimbal_config_.follow_min_speed;
         }
         const bool scan_valid = is_gimbal_scan_valid();
-        // 新许可只作用于行进中的云台；显式扫描及发射条件继续沿用原有处理。
+        // 行进中优先响应自瞄接管（发射仍使用原有条件），其次云台跟随导航方向；
+        // 仅在非行进状态时交还显式扫描，对齐 RMSim navigation_follow 仲裁优先级。
         const bool navigation_aim_allowed = gimbal_config_.navigation_autoaim_takeover &&
-            moving && !scan_valid && autoaim_cmd_ &&
+            moving && autoaim_cmd_ &&
             autoaim_last_time_ > 0.0 && this->now().seconds() >= autoaim_last_time_ &&
             std::isfinite(autoaim_cmd_->yaw) && std::isfinite(autoaim_cmd_->pitch);
         if ((nav_fire_allowed_ || navigation_aim_allowed) && is_autoaim_valid_nav()) {
             result.gimbal = SubsystemInput::AUTOAIM;
+        } else if (follow_ready && moving) {
+            result.gimbal = SubsystemInput::NAVIGATION;
         } else if (scan_valid) {
             result.gimbal = SubsystemInput::SCAN;
-        } else if (follow_ready && (moving || arbitration_.gimbal == SubsystemInput::NAVIGATION ||
+        } else if (follow_ready && (arbitration_.gimbal == SubsystemInput::NAVIGATION ||
                                    arbitration_.gimbal == SubsystemInput::AUTOAIM)) {
             result.gimbal = SubsystemInput::NAVIGATION;
         } else {

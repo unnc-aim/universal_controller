@@ -135,6 +135,10 @@ void Hub::declare_parameters() {
     this->declare_parameter("rc_hub.priority", std::vector<std::string>{"vtm", "ndj"});
     this->declare_parameter("rc_hub.analog_zero_epsilon", 1e-6);
 
+    // 加载导航与扫描超时参数
+    nav_vel_timeout_s_ = this->get_parameter("nav_vel_timeout_s").as_double();
+    gimbal_scan_timeout_s_ = this->get_parameter("gimbal_scan_timeout_s").as_double();
+
     // 加载底盘指令换算参数
     chassis_cmd_k_linear_ = this->get_parameter("chassis_cmd.k_linear").as_double();
     chassis_cmd_k_spin_ = this->get_parameter("chassis_cmd.k_spin").as_double();

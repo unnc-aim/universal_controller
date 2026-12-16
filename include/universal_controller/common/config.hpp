@@ -279,11 +279,11 @@ struct GimbalConfig {
     bool navigation_autoaim_takeover{false};
     std::string navigation_frame{"gimbal_yaw"};
     double follow_min_yaw_rate{0.3};
-    double follow_max_yaw_rate{1.0};
-    double follow_max_yaw_accel{2.0};
+    double follow_max_yaw_rate{3.0};
+    double follow_max_yaw_accel{8.0};
     double follow_yaw_tolerance{0.02};
     double follow_min_speed{0.03};
-    double follow_input_timeout_s{0.2};
+    double follow_input_timeout_s{0.25};
 
     void load(const ConfigLoader &cfg) {
         pitch_center_ecd = cfg.get_prefixed_int("controllers.gimbal", "pitch_center_ecd", pitch_center_ecd);

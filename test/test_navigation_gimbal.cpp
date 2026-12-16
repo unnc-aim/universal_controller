@@ -169,7 +169,33 @@ struct NavigationGimbalTest {
         bad_imu->orientation.w = 0.0;
         controller.cb_imu(bad_imu);
         assert(!controller.navigation_inputs_ready(START + 300000000LL));
-        std::cout << "PASS: minimum turn rate, target settling, heading wrap, smooth turns, stop hold, takeover recovery, scan behavior and input validity\n";
+        // RMSim navigation-follow.json parameters (3.0 rad/s, 8.0 rad/s^2, 0.25 s) converge cleanly
+        // and low-speed initial/trailing samples preserve the active heading.
+        controller.reset_navigation_follow();
+        controller.config_.follow_max_yaw_rate = 3.0;
+        controller.config_.follow_max_yaw_accel = 8.0;
+        controller.config_.follow_input_timeout_s = 0.25;
+        controller.imu_stamp_ns_ = 0;
+        sample(controller, 0.75, START);
+        command(controller, -1.2, 0.01, START);
+        tick(controller, START);
+        assert(std::abs(normalize_angle(controller.target_yaw_rad_ - 0.75)) < 1e-12);
+        assert(std::abs(normalize_angle(controller.navigation_target_yaw_ - 0.75)) < 1e-12);
+
+        // Command a turn, then drop speed to 0 mid-turn: target must remain preserved and settle smoothly.
+        double cur = 0.75;
+        for (int i = 1; i <= 2000; ++i) {
+            const int64_t stamp = START + i * 1000000LL;
+            sample(controller, cur, stamp);
+            if (i % 50 == 0) command(controller, -0.5, i < 200 ? 0.4 : 0.0, stamp);
+            tick(controller, stamp);
+            cur = controller.target_yaw_rad_;
+        }
+        assert(std::abs(normalize_angle(controller.navigation_target_yaw_ - (-0.5))) < 1e-12);
+        assert(std::abs(normalize_angle(cur - (-0.5))) <= controller.config_.follow_yaw_tolerance);
+        assert(std::abs(controller.navigation_yaw_rate_) < 1e-12);
+
+        std::cout << "PASS: minimum turn rate, target settling, heading wrap, smooth turns, stop hold, takeover recovery, scan behavior, input validity and RMSim profile\n";
     }
 };
 

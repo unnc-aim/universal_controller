@@ -206,20 +206,24 @@ void GimbalController::compute_navigation_yaw_control() {
     if (!navigation_follow_active_) {
         reset_navigation_follow();
         target_yaw_rad_ = imu_yaw_rad_;
+        navigation_target_yaw_ = target_yaw_rad_;
         target_pitch_deg_ = clamp(-imu_pitch_rad_ * (180.0 / M_PI), config_.pitch_min_deg, config_.pitch_max_deg);
         navigation_follow_active_ = true;
     }
     if (command_.navigation_stamp_ns != navigation_stamp_ns_) {
         navigation_moving_ = std::hypot(command_.navigation_vx, command_.navigation_vy) >= config_.follow_min_speed;
-        navigation_target_yaw_ = normalize_angle(
-            imu_yaw_rad_ + std::atan2(command_.navigation_vy, command_.navigation_vx));
+        // 仅在有效平移速度时更新目标航向；停车或低速抖动保持既有航向（对齐 RMSim navigation_follow.py）。
+        if (navigation_moving_) {
+            navigation_target_yaw_ = normalize_angle(
+                imu_yaw_rad_ + std::atan2(command_.navigation_vy, command_.navigation_vx));
+        }
         navigation_stamp_ns_ = command_.navigation_stamp_ns;
     }
 
     const double error = normalize_angle(navigation_target_yaw_ - target_yaw_rad_);
-    // 转动段保留最低目标速度，到位后平滑减速至零。
+    // 转动段保留最低目标速度，到位后平滑减速至零；低速/停车时继续平滑收敛至最后有效航向。
     double desired_rate = 0.0;
-    if (navigation_moving_ && std::abs(error) > config_.follow_yaw_tolerance) {
+    if (std::abs(error) > config_.follow_yaw_tolerance) {
         const double braking_rate = std::sqrt(
             2.0 * config_.follow_max_yaw_accel * (std::abs(error) - config_.follow_yaw_tolerance));
         desired_rate = std::copysign(clamp(braking_rate, config_.follow_min_yaw_rate,
