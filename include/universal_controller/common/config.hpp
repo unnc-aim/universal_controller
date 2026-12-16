@@ -177,7 +177,10 @@ struct ChassisConfig {
     double spin_speed_default{3000.0};
     double spin_speed_min{800.0};
     double spin_speed_max{6500.0};
-    double spin_compensation_k{0.0005}; // 小陀螺平移相位补偿系数
+    double spin_compensation_k{0.0005}; // 历史兼容参数
+    double spin_phase_lead_s{0.04};     // 小陀螺平移相位前馈时间 (s)，RC 与导航共用
+    double spin_drift_vx_per_w{0.0};    // 原地小陀螺云台系 X 漂移前馈 ((m/s)/(rad/s))
+    double spin_drift_vy_per_w{0.0};    // 原地小陀螺云台系 Y 漂移前馈 ((m/s)/(rad/s))
 
     // PID 参数（LK 电机用）
     ConfigLoader::PIDParams steer_angle_pid{0.3, 0.0, 0.0, 150.0, 300.0};
@@ -221,6 +224,9 @@ struct ChassisConfig {
         spin_speed_min = cfg.get_prefixed_double("controllers.chassis", "spin_speed_min", spin_speed_min);
         spin_speed_max = cfg.get_prefixed_double("controllers.chassis", "spin_speed_max", spin_speed_max);
         spin_compensation_k = cfg.get_prefixed_double("controllers.chassis", "spin_compensation_k", spin_compensation_k);
+        spin_phase_lead_s = cfg.get_prefixed_double("controllers.chassis", "spin_phase_lead_s", spin_phase_lead_s);
+        spin_drift_vx_per_w = cfg.get_prefixed_double("controllers.chassis", "spin_drift_vx_per_w", spin_drift_vx_per_w);
+        spin_drift_vy_per_w = cfg.get_prefixed_double("controllers.chassis", "spin_drift_vy_per_w", spin_drift_vy_per_w);
 
         steer_angle_pid = cfg.get_pid_params("controllers.chassis.steer_angle_pid", steer_angle_pid);
         steer_speed_pid = cfg.get_pid_params("controllers.chassis.steer_speed_pid", steer_speed_pid);

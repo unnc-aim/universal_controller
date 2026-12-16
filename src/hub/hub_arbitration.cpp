@@ -165,39 +165,44 @@ void Hub::dispatch_chassis() {
 
     switch (arbitration_.chassis) {
         case SubsystemInput::RC: {
-            const double vx_g = unified_input_->vx / chassis_cmd_k_linear_;
-            const double vy_g = unified_input_->vy / chassis_cmd_k_linear_;
+            double vx_g = unified_input_->vx / chassis_cmd_k_linear_;
+            double vy_g = unified_input_->vy / chassis_cmd_k_linear_;
             double theta = chassis_->gimbal_yaw_angle();
-            if (ext_spin || unified_input_->spin_mode) {
-                // ext_spin：行为树 /cmd_spin；否则 RC 小陀螺用 unified wz（与 spin_speed 同量纲）
-                const double wz_enc =
-                    ext_spin ? static_cast<double>(nav_spin_speed_) : unified_input_->wz;
-                theta += chassis_config_.spin_compensation_k * wz_enc;
-            }
-            double vx_c = 0.0;
-            double vy_c = 0.0;
-            gimbal_vel_to_chassis_mps(vx_g, vy_g, theta, vx_c, vy_c);
-            msg.x_speed = static_cast<float>(vx_c);
-            msg.y_speed = static_cast<float>(vy_c);
+            double wz_rad_s = 0.0;
             if (ext_spin || unified_input_->spin_mode) {
                 const double spd =
                     ext_spin ? static_cast<double>(nav_spin_speed_) : unified_input_->wz;
-                msg.spin_speed = static_cast<float>(spd / chassis_cmd_k_spin_);
-            } else {
-                msg.spin_speed = 0.0f;
+                wz_rad_s = spd / chassis_cmd_k_spin_;
             }
-            break;
-        }
-        case SubsystemInput::NAVIGATION: {
-            const double vx_g = -nav_cmd_vel_->twist.linear.x;
-            const double vy_g = -nav_cmd_vel_->twist.linear.y;
-            const double theta = chassis_->gimbal_yaw_angle();
+            if (std::abs(wz_rad_s) > 1e-3) {
+                vx_g += chassis_config_.spin_drift_vx_per_w * wz_rad_s;
+                vy_g += chassis_config_.spin_drift_vy_per_w * wz_rad_s;
+                theta += chassis_config_.spin_phase_lead_s * wz_rad_s;
+            }
             double vx_c = 0.0;
             double vy_c = 0.0;
             gimbal_vel_to_chassis_mps(vx_g, vy_g, theta, vx_c, vy_c);
             msg.x_speed = static_cast<float>(vx_c);
             msg.y_speed = static_cast<float>(vy_c);
-            msg.spin_speed = static_cast<float>(nav_cmd_vel_->twist.angular.z);
+            msg.spin_speed = static_cast<float>(wz_rad_s);
+            break;
+        }
+        case SubsystemInput::NAVIGATION: {
+            double vx_g = -nav_cmd_vel_->twist.linear.x;
+            double vy_g = -nav_cmd_vel_->twist.linear.y;
+            double theta = chassis_->gimbal_yaw_angle();
+            const double wz_rad_s = nav_cmd_vel_->twist.angular.z;
+            if (std::abs(wz_rad_s) > 1e-3) {
+                vx_g += chassis_config_.spin_drift_vx_per_w * wz_rad_s;
+                vy_g += chassis_config_.spin_drift_vy_per_w * wz_rad_s;
+                theta += chassis_config_.spin_phase_lead_s * wz_rad_s;
+            }
+            double vx_c = 0.0;
+            double vy_c = 0.0;
+            gimbal_vel_to_chassis_mps(vx_g, vy_g, theta, vx_c, vy_c);
+            msg.x_speed = static_cast<float>(vx_c);
+            msg.y_speed = static_cast<float>(vy_c);
+            msg.spin_speed = static_cast<float>(wz_rad_s);
             break;
         }
         default:
