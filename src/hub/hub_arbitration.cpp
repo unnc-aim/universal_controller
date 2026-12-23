@@ -161,7 +161,19 @@ void Hub::dispatch_chassis() {
 
     chassis_controllers::msg::ChassisControl msg;
     msg.emergency_stop = 0;
-    msg.power_limit = 100;
+    const bool unlimited_nav =
+        (!chassis_config_.power_limit_enabled) &&
+        (arbitration_.chassis == SubsystemInput::NAVIGATION);
+    if (unlimited_nav) {
+        msg.power_limit = 0;  // 0 = 不限功率（仅自动导航完整形态测评生效；手操 RC 保持原功率限制）
+    } else {
+        const double ref_age = this->now().seconds() - referee_.timestamp;
+        const bool ref_fresh = referee_.timestamp > 0.0 && ref_age >= 0.0 && ref_age < 0.5;
+        const double limit_w = (ref_fresh && referee_.power_limit > 0.0)
+            ? referee_.power_limit
+            : chassis_config_.power_limit_default;
+        msg.power_limit = static_cast<uint8_t>(std::clamp(std::round(limit_w), 1.0, 255.0));
+    }
 
     switch (arbitration_.chassis) {
         case SubsystemInput::RC: {
