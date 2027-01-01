@@ -59,6 +59,8 @@
 
       gimbal:
         pitch_center_ecd: 5360
+        imu_on_yaw_base: true  # 底座 IMU 不随 Pitch 转；不能把底座角当关节反馈
+        pitch_joint_topic: '/gimbal/pitch_joint'  # ROS +Y 旋转，低头为正，rad
         pitch_min_deg: -25.0
         pitch_max_deg: 30.0
         mouse_sensitivity: 1.0

@@ -7,6 +7,7 @@
 
 #include "universal_controller/controllers/gimbal_controller.hpp"
 #include <cmath>
+#include "universal_controller/tools/pitch_joint.hpp"
 
 namespace universal_controller {
 
@@ -38,6 +39,17 @@ void GimbalController::init(rclcpp::Node *node, const ConfigLoader &cfg) {
         config_.topic_imu_read, qos_best_effort_,
         std::bind(&GimbalController::cb_imu, this, std::placeholders::_1));
 
+    if (config_.imu_on_yaw_base) {
+        if (config_.pitch_center_ecd < 0 || config_.pitch_center_ecd >= pitch_joint::counts ||
+            !(config_.pitch_min_deg > -90 && config_.pitch_min_deg < 0 &&
+              config_.pitch_max_deg > 0 && config_.pitch_max_deg < 90) || config_.pitch_joint_topic.empty()) {
+            throw std::invalid_argument("invalid pitch joint configuration");
+        }
+        pub_pitch_joint_ = node->create_publisher<sensor_msgs::msg::JointState>(
+            config_.pitch_joint_topic, rclcpp::SensorDataQoS());
+        RCLCPP_INFO(node->get_logger(), "Pitch: base IMU + motor4 encoder, center=%d, joint=%s",
+                    config_.pitch_center_ecd, config_.pitch_joint_topic.c_str());
+    }
     // 订阅 Pitch 电机反馈
     sub_pitch_ = node->create_subscription<custom_msgs::msg::ReadDJIMotor>(
         config_.topic_pitch_read, qos_best_effort_,
@@ -121,8 +133,17 @@ void GimbalController::cb_imu(const sensor_msgs::msg::Imu::SharedPtr msg) {
 }
 
 void GimbalController::cb_pitch_feedback(const custom_msgs::msg::ReadDJIMotor::SharedPtr msg) {
-    (void)msg;
-    // Pitch 电机反馈（可用于前馈）
+    if (!pub_pitch_joint_) return;
+    const auto angle = pitch_joint::measured(msg->motor4_ecd, config_.pitch_center_ecd,
+        msg->motor4_online != 0, msg->motor4_error_code, config_.pitch_min_deg, config_.pitch_max_deg);
+    sensor_msgs::msg::JointState joint;
+    joint.header = msg->header;
+    // An empty state explicitly invalidates stale history on the dedicated topic.
+    if (angle) {
+        joint.name = {"gimbal_pitch"};
+        joint.position = {*angle};
+    }
+    pub_pitch_joint_->publish(joint);
 }
 
 void GimbalController::cb_yaw_feedback(const custom_msgs::msg::ReadLkMotor::SharedPtr msg) {
@@ -231,13 +252,21 @@ void GimbalController::compute_navigation_yaw_control() {
 }
 
 void GimbalController::publish_commands() {
-    // ========== Pitch 控制 (DJI 电机位置模式) ==========
-    double current_pitch_deg = -imu_pitch_rad_ * (180.0 / M_PI);
-    double pitch_error_deg = target_pitch_deg_ - current_pitch_deg;
+    int pitch_cmd_ecd;
+    if (config_.imu_on_yaw_base) {
+        // Convert world elevation to a joint setpoint once. The base never observes
+        // joint motion; feeding its angle to an outer PI would integrate the setpoint.
+        pitch_cmd_ecd = pitch_joint::reference(target_pitch_deg_, imu_pitch_rad_, config_.pitch_center_ecd,
+                                               config_.pitch_min_deg, config_.pitch_max_deg);
+    } else {
+        // ========== Pitch 控制 (DJI 电机位置模式) ==========
+        double current_pitch_deg = -imu_pitch_rad_ * (180.0 / M_PI);
+        double pitch_error_deg = target_pitch_deg_ - current_pitch_deg;
 
-    // 转换为编码器值 (8192 units per 360 degrees)
-    int ecd_offset = static_cast<int>(pitch_error_deg * (8192.0 / 360.0));
-    int pitch_cmd_ecd = config_.pitch_center_ecd + ecd_offset;
+        // 转换为编码器值 (8192 units per 360 degrees)
+        int ecd_offset = static_cast<int>(pitch_error_deg * (8192.0 / 360.0));
+        pitch_cmd_ecd = config_.pitch_center_ecd + ecd_offset;
+    }
 
     auto pitch_msg = custom_msgs::msg::WriteDJIMotor();
     pitch_msg.motor4_enable = 1;

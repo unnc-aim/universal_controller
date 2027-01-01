@@ -23,6 +23,7 @@
 #include "custom_msgs/msg/write_dji_motor.hpp"
 #include "custom_msgs/msg/write_lk_motor_torque_control.hpp"
 #include "sensor_msgs/msg/imu.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 
 namespace universal_controller {
 
@@ -102,6 +103,7 @@ class GimbalController : public BaseController {
     rclcpp::Subscription<custom_msgs::msg::ReadDJIMotor>::SharedPtr sub_pitch_;
     rclcpp::Subscription<custom_msgs::msg::ReadLkMotor>::SharedPtr sub_yaw_;
 
+    rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr pub_pitch_joint_;
     rclcpp::Publisher<custom_msgs::msg::WriteDJIMotor>::SharedPtr pub_pitch_;
     rclcpp::Publisher<custom_msgs::msg::WriteLkMotorTorqueControl>::SharedPtr pub_yaw_;
 

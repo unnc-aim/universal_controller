@@ -133,6 +133,8 @@ install(DIRECTORY config/
 
 # ========== 测试 ==========
 if(BUILD_TESTING)
+  add_executable(test_pitch_joint test/test_pitch_joint.cpp)
+  add_test(NAME test_pitch_joint COMMAND test_pitch_joint)
   add_executable(test_navigation_gimbal
     test/test_navigation_gimbal.cpp
     src/controllers/gimbal_controller.cpp
