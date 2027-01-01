@@ -26,6 +26,7 @@
 
 #include <array>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace universal_controller {
@@ -44,6 +45,10 @@ class NDJInterpreter : public rclcpp::Node {
     void publish_unified();
     void execute_trigger_actions(const custom_msgs::msg::ReadDJIRC &rc);
     void execute_action_set(const ActionSet &actions);
+    void trigger_feeder_pulse();
+    void clear_feeder_pulse();
+    bool is_feeder_pulse_active(const rclcpp::Time &now) const;
+    void reset_fire_states();
 
     static int switch_to_dock(uint8_t switch_value);
     static int transition_index(int from_switch, int to_switch);
@@ -91,6 +96,13 @@ class NDJInterpreter : public rclcpp::Node {
     uint8_t last_left_switch_{0};
     uint8_t last_right_switch_{0};
     double last_dial_{0.0};
+
+    // 线程同步（cb_rc 与 publish_unified 定时器）
+    std::mutex mutex_;
+
+    // 单发边缘脉冲窗口（100ms，防 BEST_EFFORT 丢包与跨线程竞态；FireController 单发锁存保证只发 1 颗）
+    rclcpp::Time feeder_pulse_until_{0, 0, RCL_ROS_TIME};
+    bool km_mouse_fire_{false};
 
     bool autoaim_state_{false};
     bool emergency_state_{true};

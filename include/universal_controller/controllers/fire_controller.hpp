@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <mutex>
 #include <rclcpp/qos.hpp>
 #include <rclcpp/rclcpp.hpp>
 
@@ -59,6 +60,9 @@ class FireController : public BaseController {
     std::unique_ptr<PID> pid_trigger_pos_;
     std::unique_ptr<PID> pid_trigger_spd_;
 
+    // 线程同步
+    std::mutex mutex_;
+
     // 指令
     FireCommand command_;
     bool command_valid_{false};
@@ -81,6 +85,9 @@ class FireController : public BaseController {
 
     // 摩擦轮
     double friction_speed_target_{6500.0};
+    // [2027-01-02] 记录摩擦轮实时转速，用于连发回速门控（防掉速导致弹道逐发下坠）
+    int16_t motor1_rpm_{0};
+    int16_t motor2_rpm_{0};
 
     // 裁判系统约束
     RefereeConstraints referee_;

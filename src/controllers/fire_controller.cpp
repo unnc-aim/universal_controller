@@ -51,18 +51,19 @@ void FireController::init(rclcpp::Node *node, const ConfigLoader &cfg) {
 }
 
 void FireController::set_command(const FireCommand &cmd) {
+    std::lock_guard<std::mutex> lock(mutex_);
     command_ = cmd;
     command_valid_ = true;
 }
 
 void FireController::update_referee_constraints(const RefereeConstraints &constraints) {
+    std::lock_guard<std::mutex> lock(mutex_);
     referee_ = constraints;
 }
 
 void FireController::update(double dt) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!config_.enabled || !command_valid_) {
-        trigger_target_ecd_ = total_ecd_;
-        trigger_has_fired_ = false;
         stop_all();
         return;
     }
@@ -71,10 +72,15 @@ void FireController::update(double dt) {
 }
 
 void FireController::stop() {
+    std::lock_guard<std::mutex> lock(mutex_);
     stop_all();
 }
 
 void FireController::cb_motor_feedback(const custom_msgs::msg::ReadDJIMotor::SharedPtr msg) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // [2027-01-02] 采集双摩擦轮实时转速用于连发回速门控
+    motor1_rpm_ = msg->motor1_rpm;
+    motor2_rpm_ = msg->motor2_rpm;
     motor3_current_ = msg->motor3_current;
     motor3_rpm_ = msg->motor3_rpm;
     double current_ecd = static_cast<double>(msg->motor3_ecd);
@@ -106,22 +112,20 @@ void FireController::update_state_machine(double dt) {
     double now = node_->now().seconds();
     bool fire_locked = referee_.is_valid(now, config_.referee_timeout_s) && !referee_.fire_allowed;
 
-    // 状态机转换
+    // 取消预装弹/摩擦轮预热阶段：开启摩擦轮直接进入 READY，关闭立即退回 IDLE
     switch (feeder_state_) {
         case FeederState::IDLE:
-            if (command_.friction_on) {
-                feeder_state_ = FeederState::LOADING;
-                burst_mode_ = command_.burst_mode;
-                // RCLCPP_INFO(node_->get_logger(), "Fire: LOADING");
-            }
-            break;
-
         case FeederState::LOADING:
-            if (fire_locked || std::abs(motor3_current_) > config_.load_current_threshold) {
+            if (command_.friction_on) {
                 feeder_state_ = FeederState::READY;
-                // RCLCPP_INFO(node_->get_logger(), "Fire: READY");
+                trigger_target_ecd_ = total_ecd_;
+                burst_mode_ = command_.burst_mode;
+                trigger_has_fired_ = false;
             } else {
-                trigger_target_ecd_ += config_.load_speed_ecd;
+                feeder_state_ = FeederState::IDLE;
+                trigger_target_ecd_ = total_ecd_;
+                trigger_has_fired_ = false;
+                burst_mode_ = false;
             }
             break;
 
@@ -129,16 +133,35 @@ void FireController::update_state_machine(double dt) {
             if (!command_.friction_on) {
                 feeder_state_ = FeederState::IDLE;
                 trigger_target_ecd_ = total_ecd_;
+                trigger_has_fired_ = false;
+                burst_mode_ = false;
             } else {
+                burst_mode_ = command_.burst_mode;
                 bool should_fire = command_.trigger_fire && !fire_locked;
 
                 if (should_fire) {
                     // 只有当上一发转得差不多才允许下一发
                     if (std::abs(trigger_target_ecd_ - total_ecd_) < 8192.0) {
                         if (burst_mode_) {
-                            if ((now - last_shot_time_) > (config_.shot_period_ms / 1000.0)) {
-                                trigger_target_ecd_ += ONE_BULLET_ECD;
-                                last_shot_time_ = now;
+                            // [2027-01-02] 连发摩擦轮回速门控：双摩擦轮均恢复至目标转速 >= 92% 才拨下一发，
+                            // 防止连发掉速导致初速递减、弹道越打越往下（自动跟随 friction_speed_default 调整）
+                            constexpr double kFrictionReadyRatio = 0.92;
+                            const double min_friction_rpm =
+                                kFrictionReadyRatio * std::abs(friction_speed_target_);
+                            const bool friction_ready =
+                                motor_initialized_ &&
+                                (std::abs(static_cast<double>(motor1_rpm_)) >= min_friction_rpm) &&
+                                (std::abs(static_cast<double>(motor2_rpm_)) >= min_friction_rpm);
+                            if (friction_ready) {
+                                if ((now - last_shot_time_) > (config_.shot_period_ms / 1000.0)) {
+                                    trigger_target_ecd_ += ONE_BULLET_ECD;
+                                    last_shot_time_ = now;
+                                }
+                            } else {
+                                RCLCPP_WARN_THROTTLE(
+                                    node_->get_logger(), *node_->get_clock(), 1000,
+                                    "[FireController] Burst waiting friction recovery: m1=%d m2=%d target=%.0f (min=%.0f)",
+                                    motor1_rpm_, motor2_rpm_, friction_speed_target_, min_friction_rpm);
                             }
                         } else {
                             if (!trigger_has_fired_) {
@@ -204,6 +227,15 @@ void FireController::stop_all() {
     pub_motor_->publish(msg);
 
     feeder_state_ = FeederState::IDLE;
+    trigger_target_ecd_ = total_ecd_;
+    trigger_has_fired_ = false;
+    burst_mode_ = false;
+    if (pid_trigger_pos_) {
+        pid_trigger_pos_->reset();
+    }
+    if (pid_trigger_spd_) {
+        pid_trigger_spd_->reset();
+    }
 }
 
 } // namespace universal_controller

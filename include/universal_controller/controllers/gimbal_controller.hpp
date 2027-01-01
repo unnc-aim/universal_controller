@@ -84,6 +84,8 @@ class GimbalController : public BaseController {
     // 目标状态
     double target_pitch_deg_{0.0};
     double target_yaw_rad_{0.0};
+    // [2027-01-02] Pitch 外环 IMU 误差积分（度·秒），用于消除重力下垂与零点静差
+    double pitch_err_integral_deg_{0.0};
 
     // 目标方向按导航消息更新，角度轨迹按控制周期更新。
     bool navigation_follow_active_{false};

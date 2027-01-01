@@ -182,10 +182,29 @@ void NDJInterpreter::load_trigger_definition(const std::string &file_path) {
 }
 
 void NDJInterpreter::cb_rc(const custom_msgs::msg::ReadDJIRC::SharedPtr msg) {
+    std::lock_guard<std::mutex> lock(mutex_);
     raw_rc_data_ = msg;
     last_rc_time_ = this->now();
     connected_ = (msg->online == 1);
     process_input();
+}
+
+void NDJInterpreter::trigger_feeder_pulse() {
+    feeder_pulse_until_ = this->now() + rclcpp::Duration::from_seconds(0.10);
+}
+
+void NDJInterpreter::clear_feeder_pulse() {
+    feeder_pulse_until_ = rclcpp::Time(0, 0, this->get_clock()->get_clock_type());
+}
+
+bool NDJInterpreter::is_feeder_pulse_active(const rclcpp::Time &now) const {
+    return feeder_pulse_until_.nanoseconds() > 0 && now < feeder_pulse_until_;
+}
+
+void NDJInterpreter::reset_fire_states() {
+    friction_state_ = false;
+    feeder_state_ = false;
+    clear_feeder_pulse();
 }
 
 KeyboardMouseInput NDJInterpreter::map_keyboard_mouse(
@@ -224,6 +243,9 @@ void NDJInterpreter::process_input() {
     }
 
     if (!raw_rc_data_ || !connected_) {
+        reset_fire_states();
+        burst_mode_ = false;
+        km_mouse_fire_ = false;
         unified_output_.emergency_stop = true;
         unified_output_.connected = false;
         unified_output_.friction_on = false;
@@ -260,6 +282,9 @@ void NDJInterpreter::process_input() {
     // ========== 2. 急停检测 ==========
     bool emergency = (rc.left_switch == 2) || emergency_state_;
     if (!connected_ || emergency) {
+        reset_fire_states();
+        burst_mode_ = false;
+        km_mouse_fire_ = false;
         nav_mode_enabled_ = false;
         unified_output_.vx = 0.0;
         unified_output_.vy = 0.0;
@@ -310,10 +335,12 @@ void NDJInterpreter::process_input() {
     unified_output_.yaw_delta = -(joystick_yaw + km_out.yaw_delta); // NDJ yaw 取反
 
     // ========== 6. 发射与模式控制 ==========
+    km_mouse_fire_ = km_out.mouse_fire;
     if (trigger_definition_.loaded) {
+        const bool pulse_active = is_feeder_pulse_active(this->now());
         unified_output_.autoaim_enabled = autoaim_state_ || km_out.mouse_autoaim;
         unified_output_.burst_mode = burst_mode_;
-        unified_output_.fire_trigger = feeder_state_ || km_out.mouse_fire;
+        unified_output_.fire_trigger = feeder_state_ || pulse_active || km_mouse_fire_;
         unified_output_.friction_on = friction_state_;
         unified_output_.friction_speed = friction_state_ ? 6500.0 : 0.0;
     } else {
@@ -326,13 +353,22 @@ void NDJInterpreter::process_input() {
 }
 
 void NDJInterpreter::execute_trigger_actions(const custom_msgs::msg::ReadDJIRC &rc) {
+    const bool manual = (rc.left_switch == 3);
+    const bool auto_mode = (rc.left_switch == 1);
     const int left_dock = switch_to_dock(rc.left_switch);
     const int right_dock = switch_to_dock(rc.right_switch);
+
+    // 切换左拨杆模式时，清空发射相关状态（默认回到单发且停机）
+    if (last_left_switch_ != 0 && rc.left_switch != 0 && last_left_switch_ != rc.left_switch) {
+        reset_fire_states();
+        burst_mode_ = false;
+    }
 
     if (left_dock >= 1 && left_dock <= 3) {
         execute_action_set(trigger_definition_.left_dock_points[static_cast<size_t>(left_dock - 1)]);
     }
-    if (right_dock >= 1 && right_dock <= 3) {
+    // left==3（手操）时不执行 right dock_points；left==1 时 right dock_points 仅控制 nav_topic / behavior_tree_topic
+    if (!manual && right_dock >= 1 && right_dock <= 3) {
         execute_action_set(trigger_definition_.right_dock_points[static_cast<size_t>(right_dock - 1)]);
     }
 
@@ -343,11 +379,74 @@ void NDJInterpreter::execute_trigger_actions(const custom_msgs::msg::ReadDJIRC &
         }
     }
 
-    if (last_right_switch_ != 0 && rc.right_switch != 0 && last_right_switch_ != rc.right_switch) {
-        const int idx = transition_index(last_right_switch_, rc.right_switch);
-        if (idx >= 0) {
-            execute_action_set(trigger_definition_.right_transitions[static_cast<size_t>(idx)]);
+    const bool right_changed =
+        (last_right_switch_ != 0 && rc.right_switch != 0 && last_right_switch_ != rc.right_switch);
+
+    if (manual) {
+        // left==3（手操，仅单发）：
+        //   2->3 启动摩擦轮；3->1 无动作；1->3 触发打一发；3->2（或到2）关闭摩擦轮。
+        feeder_state_ = false;
+        burst_mode_ = false;
+        if (right_changed) {
+            if (last_right_switch_ == 2 && rc.right_switch == 3) {
+                friction_state_ = true;
+                clear_feeder_pulse();
+            } else if (last_right_switch_ == 3 && rc.right_switch == 1) {
+                clear_feeder_pulse();
+            } else if (last_right_switch_ == 1 && rc.right_switch == 3) {
+                if (friction_state_) {
+                    trigger_feeder_pulse();
+                }
+            } else if (rc.right_switch == 2) {
+                reset_fire_states();
+            }
         }
+        if (rc.right_switch == 2) {
+            reset_fire_states();
+        }
+    } else if (auto_mode) {
+        // left==1（自瞄/导航）：
+        //   2->3 切换单发/连发模式（同时停机）
+        //   单发模式（burst_mode_ == false）：3->1 启动摩擦轮；1->3 触发打一发；到2关闭摩擦轮
+        //   连发模式（burst_mode_ == true ）：3->1 开始连发；1->3 停止连发；到2关闭摩擦轮
+        if (right_changed) {
+            if (last_right_switch_ == 2 && rc.right_switch == 3) {
+                burst_mode_ = !burst_mode_;
+                reset_fire_states();
+                RCLCPP_INFO(
+                    this->get_logger(), "[NDJ left=1] Fire mode switched -> %s",
+                    burst_mode_ ? "BURST" : "SINGLE");
+            } else if (last_right_switch_ == 3 && rc.right_switch == 1) {
+                clear_feeder_pulse();
+                if (burst_mode_) {
+                    friction_state_ = true;
+                    feeder_state_ = true;
+                } else {
+                    friction_state_ = true;
+                    feeder_state_ = false;
+                }
+            } else if (last_right_switch_ == 1 && rc.right_switch == 3) {
+                if (burst_mode_) {
+                    reset_fire_states();
+                } else {
+                    feeder_state_ = false;
+                    if (friction_state_) {
+                        trigger_feeder_pulse();
+                    }
+                }
+            } else if (rc.right_switch == 2) {
+                reset_fire_states();
+            }
+        }
+        if (rc.right_switch == 2) {
+            reset_fire_states();
+        } else if (!burst_mode_) {
+            feeder_state_ = false;
+        } else if (rc.right_switch != 1) {
+            feeder_state_ = false;
+        }
+    } else {
+        reset_fire_states();
     }
 
     const double dial_now = static_cast<double>(rc.dial);
@@ -418,11 +517,14 @@ int NDJInterpreter::transition_index(int from_switch, int to_switch) {
 }
 
 void NDJInterpreter::publish_unified() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = this->now();
+
     // 检查连接超时
     if (connected_) {
-        auto now = this->now();
         if ((now - last_rc_time_).seconds() > connection_timeout_s_) {
             connected_ = false;
+            reset_fire_states();
             unified_output_.connected = false;
             unified_output_.emergency_stop = true;
         }
@@ -433,16 +535,23 @@ void NDJInterpreter::publish_unified() {
     }
 
     if (!connected_) {
+        reset_fire_states();
         unified_output_.connected = false;
         unified_output_.emergency_stop = true;
         unified_output_.friction_on = false;
         unified_output_.fire_trigger = false;
         unified_output_.burst_mode = false;
-        unified_output_.header.stamp = this->now();
+        unified_output_.header.stamp = now;
         pub_unified_->publish(unified_output_);
+        return;
     }
 
-    unified_output_.header.stamp = this->now();
+    if (trigger_definition_.loaded && !unified_output_.emergency_stop) {
+        const bool pulse_active = is_feeder_pulse_active(now);
+        unified_output_.fire_trigger = feeder_state_ || pulse_active || km_mouse_fire_;
+    }
+
+    unified_output_.header.stamp = now;
     pub_unified_->publish(unified_output_);
 }
 

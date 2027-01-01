@@ -290,14 +290,12 @@ void Hub::dispatch_fire() {
 
             bool full_auto = unified_input_->navigation_enabled
                           && unified_input_->autoaim_enabled;
-            if (full_auto) {
-                // 全自主模式（左上+右中/上）：拨弹三重门控
-                //   nav_fire_allowed_  — auto_aim_switch 到达目标后由 BT 发布
-                //   is_autoaim_valid_nav() — 自瞄确实锁敌
+            if (full_auto && cmd.burst_mode) {
+                // 连发模式保留自瞄门控（BT /auto_aim_switch + 自瞄锁敌）
                 bool aim_locked = nav_fire_allowed_ && is_autoaim_valid_nav();
                 cmd.trigger_fire = unified_input_->fire_trigger && aim_locked;
             } else {
-                // 手动 / 半自动模式：右拨杆直接控制
+                // 单发模式 / 手动模式：不走自瞄门控，直接按遥控触发
                 cmd.trigger_fire = unified_input_->fire_trigger;
             }
             fire_->set_command(cmd);

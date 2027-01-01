@@ -236,11 +236,33 @@ void GimbalController::compute_navigation_yaw_control() {
 
 void GimbalController::publish_commands() {
     // ========== Pitch 控制 (DJI 电机位置模式) ==========
+    // [2027-01-02] 修复 Pitch 稳态半程衰减与重力下垂静差：
+    //   旧实现将误差 (target - current) 直接加在固定中心 pitch_center_ecd 上，
+    //   导致云台只能走到目标角约 50% 且在 PITCH-GUARD 限幅下被锁死在中心附近。
+    //   现改为：绝对目标角前馈 (target_pitch_deg_) + IMU 外环 PI 误差校正（带积分与机械限位限幅）。
+    constexpr double kPitchImuKp = 0.35;
+    constexpr double kPitchImuKi = 2.0;
+    constexpr double kPitchIntegralLimitDeg = 5.0;    // Ki * 5.0 = 最大 ±10° 积分补偿
+    constexpr double kPitchCorrectionLimitDeg = 10.0; // 外环总校正量限幅
+
     double current_pitch_deg = -imu_pitch_rad_ * (180.0 / M_PI);
     double pitch_error_deg = target_pitch_deg_ - current_pitch_deg;
 
+    if (navigation_imu_valid_ && std::isfinite(dt_) && dt_ > 0.0 && dt_ < 0.1) {
+        pitch_err_integral_deg_ = clamp(
+            pitch_err_integral_deg_ + pitch_error_deg * dt_,
+            -kPitchIntegralLimitDeg, kPitchIntegralLimitDeg);
+    }
+
+    double imu_correction_deg = clamp(
+        kPitchImuKp * pitch_error_deg + kPitchImuKi * pitch_err_integral_deg_,
+        -kPitchCorrectionLimitDeg, kPitchCorrectionLimitDeg);
+    double cmd_pitch_deg = clamp(
+        target_pitch_deg_ + imu_correction_deg,
+        config_.pitch_min_deg, config_.pitch_max_deg);
+
     // 转换为编码器值 (8192 units per 360 degrees)
-    int ecd_offset = static_cast<int>(pitch_error_deg * (8192.0 / 360.0));
+    int ecd_offset = static_cast<int>(std::lround(cmd_pitch_deg * (8192.0 / 360.0)));
     int pitch_cmd_ecd = config_.pitch_center_ecd + ecd_offset;
 
     auto pitch_msg = custom_msgs::msg::WriteDJIMotor();
@@ -276,6 +298,9 @@ void GimbalController::publish_commands() {
 }
 
 void GimbalController::stop_all() {
+    // [2027-01-02] 急停/停机时清零 Pitch 外环积分，防止恢复后突跳
+    pitch_err_integral_deg_ = 0.0;
+
     // 停止 Pitch
     auto pitch_msg = custom_msgs::msg::WriteDJIMotor();
     pitch_msg.motor4_enable = 0;

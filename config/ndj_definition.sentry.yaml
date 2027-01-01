@@ -33,40 +33,36 @@ ndj_trigger_def:
     transitions:
       mid_to_up:
         actions:
-          spin_mode: {on: true} # 上升沿：拨入上档瞬间开启小陀螺
+          spin_mode: {toggle: true} # 上升沿：拨入上档瞬间开启小陀螺
       up_to_mid:
         actions:
-          spin_mode: {off: true} # 离开上档：关闭
+          # spin_mode: {off: true} # 离开上档：关闭
       mid_to_down:
         actions:
           spin_mode: {off: true} # 急停路径：确保关闭
 
+  # 发射相关逻辑统一在 ndj_interpreter.cpp 中按边沿状态机处理：
+  #   left==3（手操，仅单发）：2->3 开摩擦轮；3->1 无动作；1->3 打一发；3->2 关摩擦轮
+  #   left==1（自瞄/导航）：2->3 切换单发/连发；
+  #     单发模式：3->1 开摩擦轮；1->3 打一发（不走自瞄门控）；到2关摩擦轮
+  #     连发模式：3->1 开始连发（保留自瞄门控）；1->3 停止连发；到2关摩擦轮
   right_switch:
     dock_points:
       up:
         actions:
           nav_topic: {on: true}
           behavior_tree_topic: {on: true}
-          friction_wheel: {on: true}
-          feeder: {on: true}
       mid:
         actions:
           # nav_topic: {off: true}
           behavior_tree_topic: {off: true}
-          friction_wheel: {off: true}
-          feeder: {off: true}
           # autoaim: {off: true}
       down:
         actions:
           nav_topic: {off: true}
           behavior_tree_topic: {off: true}
-          friction_wheel: {off: true}
-          feeder: {off: true}
 
-    transitions:
-      down_to_mid:
-        actions:
-          feeder_burst: {toggle: true}
+    transitions: {}
 
   dial_up:
     threshold: 0.5

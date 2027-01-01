@@ -38,7 +38,7 @@
         topic_steer_read: '/ecat/sn2228292/app2/read'
         topic_yaw_read: '/ecat/sn4128829/app1/read'
         spin_speed_default: 3000.0
-        spin_speed_min: 800.0
+        spin_speed_min: 0.0
         spin_speed_max: 6500.0
         spin_compensation_k: 0.00015  # 历史兼容参数（已由下方物理量纲参数替代）
         spin_phase_lead_s: 0.04       # 小陀螺平移相位前馈时间 (s)，RC 与导航共用；原 0.00015*1348≈0.202s 严重过补偿
@@ -77,9 +77,9 @@
         navigation_autoaim_takeover: true  # 行进中的云台许可；发射仍使用原有条件
         navigation_frame: gimbal_yaw
         follow_min_yaw_rate: 0.3           # rad/s，转动段目标下限
-        follow_max_yaw_rate: 1.5           # rad/s（适配实车 Point-LIO 延迟，避免摇头振荡）
-        follow_max_yaw_accel: 3.0          # rad/s^2（适配实车 Point-LIO 延迟）
-        follow_yaw_tolerance: 0.02        # rad，到位后减速停止
+        follow_max_yaw_rate: 3.5           # rad/s（配合 independent_odometry + yaw_prediction_horizon 提速跟随）
+        follow_max_yaw_accel: 10.0         # rad/s^2（配合 independent_odometry + yaw_prediction_horizon 提速跟随）
+        follow_yaw_tolerance: 0.03        # rad，到位后减速停止（留少量死区抑制微抖）
         follow_min_speed: 0.12            # m/s，到点低速微调时保持既有航向
         follow_input_timeout_s: 0.25      # 导航指令与 IMU 的有效时间（对齐 RMSim）
         # Yaw 级联 PID
@@ -89,7 +89,7 @@
       fire:
         enabled: true
         friction_speed_default: 6500.0
-        shot_period_ms: 50.0
+        shot_period_ms: 500.0
         load_current_threshold: 500
         load_speed_ecd: 2.5
         topic_fire_write: '/ecat/sn4653115/app3/write'
@@ -118,7 +118,7 @@
       keyboard_speed_step: 6.0
 
       spin_speed_default: 3000.0
-      spin_speed_min: 800.0
+      spin_speed_min: 0.0
       spin_speed_max: 6500.0
       spin_dial_gain: 1.0
       spin_key_gain: 2.4
