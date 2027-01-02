@@ -246,8 +246,14 @@ void NDJInterpreter::process_input() {
         reset_fire_states();
         burst_mode_ = false;
         km_mouse_fire_ = false;
+        // [2027-01-02] 断联时小陀螺转速归零
+        spin_mode_enabled_ = false;
+        km_parser_.set_spin_speed(0.0);
         unified_output_.emergency_stop = true;
         unified_output_.connected = false;
+        unified_output_.wz = 0.0;
+        unified_output_.spin_mode = false;
+        unified_output_.spin_speed = 0.0;
         unified_output_.friction_on = false;
         unified_output_.fire_trigger = false;
         unified_output_.burst_mode = false;
@@ -276,21 +282,21 @@ void NDJInterpreter::process_input() {
 
     auto km_out = km_parser_.parse(kmi);
 
-    // ========== 1. 小陀螺调速（拨轮 RC + 键盘） ==========
-    km_parser_.update_spin_speed(rc.dial, kmi.key_shift, kmi.key_ctrl);
-
-    // ========== 2. 急停检测 ==========
+    // ========== 1. 急停检测（先于滚轮调速，急停期间屏蔽滚轮并将小陀螺转速归零） ==========
     bool emergency = (rc.left_switch == 2) || emergency_state_;
     if (!connected_ || emergency) {
         reset_fire_states();
         burst_mode_ = false;
         km_mouse_fire_ = false;
         nav_mode_enabled_ = false;
+        // [2027-01-02] 急停清零小陀螺转速并屏蔽滚轮，防止急停误滚或退急停突转
+        spin_mode_enabled_ = false;
+        km_parser_.set_spin_speed(0.0);
         unified_output_.vx = 0.0;
         unified_output_.vy = 0.0;
         unified_output_.wz = 0.0;
         unified_output_.spin_mode = false;
-        unified_output_.spin_speed = km_parser_.get_spin_speed();
+        unified_output_.spin_speed = 0.0;
         unified_output_.chassis_speed_scale = km_parser_.get_speed_scale();
         unified_output_.emergency_stop = emergency;
         unified_output_.friction_on = false;
@@ -299,6 +305,12 @@ void NDJInterpreter::process_input() {
         return;
     }
     unified_output_.emergency_stop = false;
+
+    // ========== 2. 小陀螺控制（[2027-01-02] 仅由左肩滚轮 0~6500 无级调速兼启停） ==========
+    km_parser_.update_spin_speed(rc.dial, kmi.key_shift, kmi.key_ctrl);
+    const double current_spin_speed = km_parser_.get_spin_speed();
+    spin_mode_enabled_ = (current_spin_speed > 1.0);
+    km_parser_.set_spin_mode(spin_mode_enabled_);
 
     // ========== 3. 导航模式 ==========
     nav_mode_enabled_ = trigger_definition_.loaded ? (nav_topic_state_ || behavior_tree_state_)
@@ -318,12 +330,11 @@ void NDJInterpreter::process_input() {
         // （对齐 VTM 解释器 vtm_interpreter.cpp 的 -right_joystick_x 处理）
         unified_output_.vy = -(joystick_vy + km_out.key_vy);
     }
-    // 小陀螺 wz 不因导航模式清零：导航仲裁有效时 Hub 用 cmd_vel 的 angular.z（BT/fake_vel），
-    // 导航速度失效回落到 RC 仲裁时用此值驱动 spin_speed（左拨杆上档开、离开上档关）
-    unified_output_.wz = spin_mode_enabled_ ? km_parser_.get_spin_speed() : 0.0;
+    // [2027-01-02] 小陀螺 wz 仅由滚轮转速驱动；导航仲裁有效时 Hub 自动改用 /cmd_vel angular.z
+    unified_output_.wz = spin_mode_enabled_ ? current_spin_speed : 0.0;
 
     unified_output_.spin_mode = spin_mode_enabled_;
-    unified_output_.spin_speed = km_parser_.get_spin_speed();
+    unified_output_.spin_speed = current_spin_speed;
     unified_output_.chassis_speed_scale = km_parser_.get_speed_scale();
 
     // ========== 5. 云台控制（左摇杆 RC + 鼠标 parser 输出） ==========

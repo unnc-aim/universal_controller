@@ -133,6 +133,9 @@ install(DIRECTORY config/
 
 # ========== 测试 ==========
 if(BUILD_TESTING)
+  # [2027-01-02] Pitch 关节编码器/角度换算单元测试
+  add_executable(test_pitch_joint test/test_pitch_joint.cpp)
+  add_test(NAME test_pitch_joint COMMAND test_pitch_joint)
   add_executable(test_navigation_gimbal
     test/test_navigation_gimbal.cpp
     src/controllers/gimbal_controller.cpp

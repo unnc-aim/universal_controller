@@ -48,8 +48,8 @@
         steer_angle_pid: [0.3, 0.0, 0.0, 400.0, 50.0]
         steer_speed_pid: [2.6, 0.0, 0.0, 850.0, 80.0]
         drive_speed_pid: [0.7, 0.0, 0.0, 2000.0, 250.0]
-        # 功率限制（false = 完整形态测评不限功率，下发 power_limit=0；正式比赛改 true 即自动跟随裁判功率上限）
-        power_limit_enabled: false
+        # [2027-01-02] 恢复启用自动导航功率限制（true = 自动跟随裁判系统功率上限，手操同样保持功率限制）
+        power_limit_enabled: true
         power_limit_default: 100.0
         power_R: 0.7708
         power_K: 0.0131
@@ -63,6 +63,8 @@
 
       gimbal:
         pitch_center_ecd: 5360
+        imu_on_yaw_base: true  # [2027-01-02] 底座 IMU 不随 Pitch 转；绕过底座 IMU 外环，改用前馈 + 电机位置环
+        pitch_joint_topic: '/gimbal/pitch_joint'  # [2027-01-02] ROS +Y 旋转，低头为正，rad
         pitch_min_deg: -25.0
         pitch_max_deg: 30.0
         mouse_sensitivity: 1.0
@@ -117,7 +119,7 @@
       keyboard_speed_max: 8000.0
       keyboard_speed_step: 6.0
 
-      spin_speed_default: 3000.0
+      spin_speed_default: 0.0  # [2027-01-02] 滚轮独占控制：开机/退急停默认静止，滚轮推起转、回滚停转
       spin_speed_min: 0.0
       spin_speed_max: 6500.0
       spin_dial_gain: 1.0

@@ -7,6 +7,8 @@
 
 #include "universal_controller/controllers/gimbal_controller.hpp"
 #include <cmath>
+#include <stdexcept>
+#include "universal_controller/tools/pitch_joint.hpp"
 
 namespace universal_controller {
 
@@ -37,6 +39,20 @@ void GimbalController::init(rclcpp::Node *node, const ConfigLoader &cfg) {
     sub_imu_ = node->create_subscription<sensor_msgs::msg::Imu>(
         config_.topic_imu_read, qos_best_effort_,
         std::bind(&GimbalController::cb_imu, this, std::placeholders::_1));
+
+    // [2027-01-02] 底座 IMU 模式下校验 Pitch 关节参数并发布 /gimbal/pitch_joint
+    if (config_.imu_on_yaw_base) {
+        if (config_.pitch_center_ecd < 0 || config_.pitch_center_ecd >= pitch_joint::counts ||
+            !(config_.pitch_min_deg > -90 && config_.pitch_min_deg < 0 &&
+              config_.pitch_max_deg > 0 && config_.pitch_max_deg < 90) ||
+            config_.pitch_joint_topic.empty()) {
+            throw std::invalid_argument("invalid pitch joint configuration");
+        }
+        pub_pitch_joint_ = node->create_publisher<sensor_msgs::msg::JointState>(
+            config_.pitch_joint_topic, rclcpp::SensorDataQoS());
+        RCLCPP_INFO(node->get_logger(), "Pitch: base IMU + motor4 encoder, center=%d, joint=%s",
+                    config_.pitch_center_ecd, config_.pitch_joint_topic.c_str());
+    }
 
     // 订阅 Pitch 电机反馈
     sub_pitch_ = node->create_subscription<custom_msgs::msg::ReadDJIMotor>(
@@ -121,8 +137,21 @@ void GimbalController::cb_imu(const sensor_msgs::msg::Imu::SharedPtr msg) {
 }
 
 void GimbalController::cb_pitch_feedback(const custom_msgs::msg::ReadDJIMotor::SharedPtr msg) {
-    (void)msg;
-    // Pitch 电机反馈（可用于前馈）
+    // [2027-01-02] 解析 motor4_ecd 实测关节角并发布到 /gimbal/pitch_joint（掉线/报错/越界时发空状态显式失效）
+    if (!pub_pitch_joint_) {
+        return;
+    }
+    const auto angle = pitch_joint::measured(
+        msg->motor4_ecd, config_.pitch_center_ecd,
+        msg->motor4_online != 0, msg->motor4_error_code,
+        config_.pitch_min_deg, config_.pitch_max_deg);
+    sensor_msgs::msg::JointState joint;
+    joint.header = msg->header;
+    if (angle) {
+        joint.name = {"gimbal_pitch"};
+        joint.position = {*angle};
+    }
+    pub_pitch_joint_->publish(joint);
 }
 
 void GimbalController::cb_yaw_feedback(const custom_msgs::msg::ReadLkMotor::SharedPtr msg) {
@@ -236,34 +265,20 @@ void GimbalController::compute_navigation_yaw_control() {
 
 void GimbalController::publish_commands() {
     // ========== Pitch 控制 (DJI 电机位置模式) ==========
-    // [2027-01-02] 修复 Pitch 稳态半程衰减与重力下垂静差：
-    //   旧实现将误差 (target - current) 直接加在固定中心 pitch_center_ecd 上，
-    //   导致云台只能走到目标角约 50% 且在 PITCH-GUARD 限幅下被锁死在中心附近。
-    //   现改为：绝对目标角前馈 (target_pitch_deg_) + IMU 外环 PI 误差校正（带积分与机械限位限幅）。
-    constexpr double kPitchImuKp = 0.35;
-    constexpr double kPitchImuKi = 2.0;
-    constexpr double kPitchIntegralLimitDeg = 5.0;    // Ki * 5.0 = 最大 ±10° 积分补偿
-    constexpr double kPitchCorrectionLimitDeg = 10.0; // 外环总校正量限幅
-
-    double current_pitch_deg = -imu_pitch_rad_ * (180.0 / M_PI);
-    double pitch_error_deg = target_pitch_deg_ - current_pitch_deg;
-
-    if (navigation_imu_valid_ && std::isfinite(dt_) && dt_ > 0.0 && dt_ < 0.1) {
-        pitch_err_integral_deg_ = clamp(
-            pitch_err_integral_deg_ + pitch_error_deg * dt_,
-            -kPitchIntegralLimitDeg, kPitchIntegralLimitDeg);
+    // [2027-01-02] 底座 IMU 不随 Pitch 转动：当 imu_on_yaw_base=true 时绕过底座 IMU 外环 PI，
+    // 一次性将世界仰角 + 底座倾角换算为电机单圈目标编码器（含限位与 0..8191 取模），
+    // 由下位机 app4 GM6020 双环 PID 直接闭环；避免底座 IMU 外环误差不收敛导致积分顶满。
+    int pitch_cmd_ecd;
+    if (config_.imu_on_yaw_base) {
+        pitch_cmd_ecd = pitch_joint::reference(
+            target_pitch_deg_, imu_pitch_rad_, config_.pitch_center_ecd,
+            config_.pitch_min_deg, config_.pitch_max_deg);
+    } else {
+        double current_pitch_deg = -imu_pitch_rad_ * (180.0 / M_PI);
+        double pitch_error_deg = target_pitch_deg_ - current_pitch_deg;
+        int ecd_offset = static_cast<int>(std::lround(pitch_error_deg * (8192.0 / 360.0)));
+        pitch_cmd_ecd = config_.pitch_center_ecd + ecd_offset;
     }
-
-    double imu_correction_deg = clamp(
-        kPitchImuKp * pitch_error_deg + kPitchImuKi * pitch_err_integral_deg_,
-        -kPitchCorrectionLimitDeg, kPitchCorrectionLimitDeg);
-    double cmd_pitch_deg = clamp(
-        target_pitch_deg_ + imu_correction_deg,
-        config_.pitch_min_deg, config_.pitch_max_deg);
-
-    // 转换为编码器值 (8192 units per 360 degrees)
-    int ecd_offset = static_cast<int>(std::lround(cmd_pitch_deg * (8192.0 / 360.0)));
-    int pitch_cmd_ecd = config_.pitch_center_ecd + ecd_offset;
 
     auto pitch_msg = custom_msgs::msg::WriteDJIMotor();
     pitch_msg.motor4_enable = 1;
@@ -298,8 +313,19 @@ void GimbalController::publish_commands() {
 }
 
 void GimbalController::stop_all() {
-    // [2027-01-02] 急停/停机时清零 Pitch 外环积分，防止恢复后突跳
-    pitch_err_integral_deg_ = 0.0;
+    // [2027-01-02] 急停/停机时同步 Yaw 目标到当前 IMU 航向并清零 Yaw 级联 PID，
+    // 防止开机或急停期间手掰云台后解除急停瞬间猛甩头；
+    // Pitch 急停时失能垂下并将目标归 0°，解除急停后回平。
+    if (navigation_imu_valid_) {
+        target_yaw_rad_ = imu_yaw_rad_;
+    }
+    target_pitch_deg_ = 0.0;
+    if (pid_yaw_pos_) {
+        pid_yaw_pos_->reset();
+    }
+    if (pid_yaw_spd_) {
+        pid_yaw_spd_->reset();
+    }
 
     // 停止 Pitch
     auto pitch_msg = custom_msgs::msg::WriteDJIMotor();

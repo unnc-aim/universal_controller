@@ -256,6 +256,9 @@ struct ChassisConfig {
 struct GimbalConfig {
     // Pitch 限位
     int pitch_center_ecd{4600};
+    // [2027-01-02] 底座 IMU 不随 Pitch 转时启用前馈控制并发布 /gimbal/pitch_joint
+    bool imu_on_yaw_base{false};
+    std::string pitch_joint_topic{"/gimbal/pitch_joint"};
     double pitch_min_deg{-25.0};
     double pitch_max_deg{40.0};
 
@@ -292,6 +295,8 @@ struct GimbalConfig {
     double follow_input_timeout_s{0.25};
 
     void load(const ConfigLoader &cfg) {
+        imu_on_yaw_base = cfg.get_prefixed_bool("controllers.gimbal", "imu_on_yaw_base", imu_on_yaw_base);
+        pitch_joint_topic = cfg.get_prefixed_string("controllers.gimbal", "pitch_joint_topic", pitch_joint_topic);
         pitch_center_ecd = cfg.get_prefixed_int("controllers.gimbal", "pitch_center_ecd", pitch_center_ecd);
         pitch_min_deg = cfg.get_prefixed_double("controllers.gimbal", "pitch_min_deg", pitch_min_deg);
         pitch_max_deg = cfg.get_prefixed_double("controllers.gimbal", "pitch_max_deg", pitch_max_deg);

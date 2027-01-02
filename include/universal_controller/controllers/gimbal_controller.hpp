@@ -23,6 +23,7 @@
 #include "custom_msgs/msg/write_dji_motor.hpp"
 #include "custom_msgs/msg/write_lk_motor_torque_control.hpp"
 #include "sensor_msgs/msg/imu.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 
 namespace universal_controller {
 
@@ -84,8 +85,6 @@ class GimbalController : public BaseController {
     // 目标状态
     double target_pitch_deg_{0.0};
     double target_yaw_rad_{0.0};
-    // [2027-01-02] Pitch 外环 IMU 误差积分（度·秒），用于消除重力下垂与零点静差
-    double pitch_err_integral_deg_{0.0};
 
     // 目标方向按导航消息更新，角度轨迹按控制周期更新。
     bool navigation_follow_active_{false};
@@ -104,6 +103,8 @@ class GimbalController : public BaseController {
     rclcpp::Subscription<custom_msgs::msg::ReadDJIMotor>::SharedPtr sub_pitch_;
     rclcpp::Subscription<custom_msgs::msg::ReadLkMotor>::SharedPtr sub_yaw_;
 
+    // [2027-01-02] 底座 IMU 模式下发布 Pitch 电机实测关节角（rad，低头正）供视觉合成姿态
+    rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr pub_pitch_joint_;
     rclcpp::Publisher<custom_msgs::msg::WriteDJIMotor>::SharedPtr pub_pitch_;
     rclcpp::Publisher<custom_msgs::msg::WriteLkMotorTorqueControl>::SharedPtr pub_yaw_;
 

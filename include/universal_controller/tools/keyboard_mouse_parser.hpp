@@ -58,6 +58,10 @@ class KeyboardMouseParser {
     void set_spin_mode(bool enabled);
     bool get_spin_mode() const;
     double get_spin_speed() const;
+    // [2027-01-02] 供急停/断联清零小陀螺目标转速（滚轮独占调速启停模式）
+    void set_spin_speed(double speed) {
+        spin_spd_ = std::clamp(speed, config_.spin_speed_min, config_.spin_speed_max);
+    }
     double get_speed_scale() const;
     void update_config(const InputProcessorConfig &config);
 

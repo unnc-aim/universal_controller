@@ -111,22 +111,20 @@ bool Hub::is_autoaim_valid() const {
     if (!autoaim_cmd_ || !autoaim_cmd_->control) {
         return false;
     }
-    double autoaim_timeout = 0.2;
-    bool autoaim_fresh = (this->now().seconds() - autoaim_last_time_) < autoaim_timeout;
-    return autoaim_fresh;
+    // [2027-01-02] 增加有限值、接收新鲜度与消息源时间戳校验（留 -0.05s 容差防 NTP 轻微回跳）
+    const double now = this->now().seconds();
+    const auto &stamp = autoaim_cmd_->timestamp;
+    const double source_age = now - (stamp.sec + 1e-9 * stamp.nanosec);
+    const double receipt_age = now - autoaim_last_time_;
+    const double timeout = gimbal_config_.autoaim_timeout_s;
+    return std::isfinite(autoaim_cmd_->yaw) && std::isfinite(autoaim_cmd_->pitch) &&
+           receipt_age >= -0.05 && receipt_age < timeout &&
+           source_age >= -0.05 && source_age < timeout;
 }
 
 bool Hub::is_autoaim_valid_nav() const {
-    // 导航侧自瞄：尊重 RC autoaim_enabled（左拨杆），与 full_auto / 拨弹门控一致
-    if (!unified_input_ || !unified_input_->autoaim_enabled) {
-        return false;
-    }
-    if (!autoaim_cmd_ || !autoaim_cmd_->control) {
-        return false;
-    }
-    double autoaim_timeout = 0.2;
-    bool autoaim_fresh = (this->now().seconds() - autoaim_last_time_) < autoaim_timeout;
-    return autoaim_fresh;
+    // 导航侧自瞄：复用同一新鲜度与有限值校验
+    return is_autoaim_valid();
 }
 
 void Hub::dispatch_commands() {
@@ -291,8 +289,10 @@ void Hub::dispatch_fire() {
             bool full_auto = unified_input_->navigation_enabled
                           && unified_input_->autoaim_enabled;
             if (full_auto && cmd.burst_mode) {
-                // 连发模式保留自瞄门控（BT /auto_aim_switch + 自瞄锁敌）
-                bool aim_locked = nav_fire_allowed_ && is_autoaim_valid_nav();
+                // [2027-01-02] 连发模式保留自瞄门控（BT /auto_aim_switch + 自瞄锁敌 + 云台自瞄接管 + 视觉 shoot 许可）
+                bool aim_locked = nav_fire_allowed_ && is_autoaim_valid_nav() &&
+                                  (arbitration_.gimbal == SubsystemInput::AUTOAIM) &&
+                                  autoaim_cmd_->shoot;
                 cmd.trigger_fire = unified_input_->fire_trigger && aim_locked;
             } else {
                 // 单发模式 / 手动模式：不走自瞄门控，直接按遥控触发
